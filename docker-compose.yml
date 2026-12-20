@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: clipflow-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-clipflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clipflow_secure_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-clipflow}
+    ports:
+      - "5432:5432"
+    volumes:
+      - clipflow_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-clipflow} -d ${POSTGRES_DB:-clipflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clipflow-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_NAME: ClipFlow AI
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-clipflow}:${POSTGRES_PASSWORD:-clipflow_secure_pass}@postgres:5432/${POSTGRES_DB:-clipflow}
+      WEBHOOK_API_KEY: ${WEBHOOK_API_KEY:-}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      AUTO_SEED_DEMO_DATA: "true"
+      DATA_DIR: /app/data
+      SAMPLE_DATA_DIR: /app/sample_data
+      PORT: "8000"
+      WEB_CONCURRENCY: "1"
+    ports:
+      - "8000:8000"
+    volumes:
+      - clipflow_media:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
+
+volumes:
+  clipflow_pgdata:
+  clipflow_media:

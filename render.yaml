@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: clipflow-ai
+    runtime: docker
+    plan: free
+    region: oregon
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: APP_NAME
+        value: ClipFlow AI
+      - key: ENVIRONMENT
+        value: production
+      - key: AI_PROVIDER
+        value: mock
+      - key: AUTO_SEED_DEMO_DATA
+        value: "true"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: DATABASE_URL
+        value: sqlite:///./data/clipflow.db
+      - key: DATA_DIR
+        value: ./data
+      - key: SAMPLE_DATA_DIR
+        value: ./sample_data
+      - key: WEBHOOK_API_KEY
+        value: ""
+      - key: SLACK_WEBHOOK_URL
+        value: ""
+      - key: TELEGRAM_BOT_TOKEN
+        value: ""
+      - key: TELEGRAM_CHAT_ID
+        value: ""

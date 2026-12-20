@@ -1,0 +1,289 @@
+{
+  "name": "ClipFlow AI — Automated Video-to-Clip Pipeline & Quality Gate",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clipflow-video-uploaded",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "b1f2c3d4-0001-4000-8000-000000000001",
+      "name": "Webhook / Cloud Storage Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 260],
+      "webhookId": "clipflow-video-uploaded"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CLIPFLOW_API_URL || 'http://host.docker.internal:8000' }}/webhook/video-ingest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Idempotency-Key",
+              "value": "={{ $json.body?.idempotency_key || $json.body?.external_id || ('n8n-' + $execution.id) }}"
+            },
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.CLIPFLOW_WEBHOOK_API_KEY || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ source: 'n8n', external_id: $json.body?.external_id || $execution.id, title: $json.body?.title || 'Automated Broadcast Episode', video_source: $json.body?.video_source || 'sample_news_broadcast.mp4', target_aspect_ratio: $json.body?.target_aspect_ratio || '9:16', max_clips: $json.body?.max_clips || 3, transcript: $json.body?.transcript || null }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "b1f2c3d4-0002-4000-8000-000000000002",
+      "name": "ClipFlow AI Ingest API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 260],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "job.clips",
+        "options": {}
+      },
+      "id": "b1f2c3d4-0003-4000-8000-000000000003",
+      "name": "Split Out Clips",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [680, 260]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-virality-75",
+              "leftValue": "={{ Number($json.virality_score) }}",
+              "rightValue": 75,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1f2c3d4-0004-4000-8000-000000000004",
+      "name": "Quality Gate (virality_score >= 75)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [920, 260]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "editorial-approvals",
+          "mode": "name"
+        },
+        "text": "=*ClipFlow AI — High-Virality Clip Ready for Approval*\n*Hook:* {{ $json.hook_title }}\n*Virality Score:* {{ $json.virality_score }}/100 | *Pillar:* `{{ $json.content_pillar }}`\n*Caption:* {{ $json.caption }}\n*Download MP4:* {{ ($env.CLIPFLOW_API_URL || 'http://localhost:8000') + $json.download_url }}\n*Download SRT:* {{ ($env.CLIPFLOW_API_URL || 'http://localhost:8000') + $json.srt_url }}",
+        "otherOptions": {}
+      },
+      "id": "b1f2c3d4-0005-4000-8000-000000000005",
+      "name": "Slack Editorial Approval Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1190, 120]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID || '' }}",
+        "text": "=<b>ClipFlow AI Clip Approved for Review</b>\n<b>Hook:</b> {{ $json.hook_title }}\n<b>Score:</b> {{ $json.virality_score }}/100 | <b>Pillar:</b> <code>{{ $json.content_pillar }}</code>\n<b>Duration:</b> {{ $json.duration_sec }}s ({{ $json.aspect_ratio }})",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "b1f2c3d4-0006-4000-8000-000000000006",
+      "name": "Telegram Producer Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1190, 260]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Clips",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clip_id": "={{ $json.id }}",
+            "job_id": "={{ $json.job_id }}",
+            "hook_title": "={{ $json.hook_title }}",
+            "virality_score": "={{ $json.virality_score }}",
+            "content_pillar": "={{ $json.content_pillar }}",
+            "aspect_ratio": "={{ $json.aspect_ratio }}",
+            "duration_sec": "={{ $json.duration_sec }}",
+            "caption": "={{ $json.caption }}",
+            "hashtags": "={{ ($json.hashtags || []).join(' ') }}",
+            "download_url": "={{ ($env.CLIPFLOW_API_URL || 'http://localhost:8000') + $json.download_url }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "b1f2c3d4-0007-4000-8000-000000000007",
+      "name": "Log Approved Clip to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [1440, 190]
+    },
+    {
+      "parameters": {},
+      "id": "b1f2c3d4-0008-4000-8000-000000000008",
+      "name": "Archive Below-Threshold Clip",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1190, 400]
+    },
+    {
+      "parameters": {},
+      "id": "b1f2c3d4-0009-4000-8000-000000000009",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [440, 560]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "media-ops-alerts",
+          "mode": "name"
+        },
+        "text": "=*ClipFlow AI n8n Workflow Failure*\n*Workflow:* {{ $json.workflow?.name || 'ClipFlow AI' }}\n*Execution ID:* `{{ $json.execution?.id || 'unknown' }}`\n*Failed Node:* `{{ $json.execution?.lastNodeExecuted || 'unknown' }}`\n*Error:* ```{{ $json.execution?.error?.message || 'Unknown error' }}```\nCheck the ClipFlow AI Dead-Letter Queue dashboard for one-click replay.",
+        "otherOptions": {}
+      },
+      "id": "b1f2c3d4-0010-4000-8000-000000000010",
+      "name": "Slack Ops Error Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [720, 560]
+    }
+  ],
+  "connections": {
+    "Webhook / Cloud Storage Trigger": {
+      "main": [
+        [
+          {
+            "node": "ClipFlow AI Ingest API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ClipFlow AI Ingest API": {
+      "main": [
+        [
+          {
+            "node": "Split Out Clips",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out Clips": {
+      "main": [
+        [
+          {
+            "node": "Quality Gate (virality_score >= 75)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quality Gate (virality_score >= 75)": {
+      "main": [
+        [
+          {
+            "node": "Slack Editorial Approval Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram Producer Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Archive Below-Threshold Clip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Editorial Approval Alert": {
+      "main": [
+        [
+          {
+            "node": "Log Approved Clip to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Slack Ops Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1.0.0",
+  "meta": {
+    "instanceId": "clipflow-ai-portfolio-v1",
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "ClipFlow AI"
+    },
+    {
+      "name": "Media Automation"
+    }
+  ]
+}

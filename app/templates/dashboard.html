@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClipFlow AI — Media Operations & n8n Orchestration Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              400: '#38bdf8',
+              500: '#0ea5e9',
+              600: '#0284c7',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    .video-frame-vertical { aspect-ratio: 9 / 16; }
+    .video-frame-square { aspect-ratio: 1 / 1; }
+    .video-frame-wide { aspect-ratio: 16 / 9; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-sky-500/30">
+  <!-- Top Bar -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="h-10 w-10 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-900/30">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg font-bold tracking-tight text-white">ClipFlow AI</h1>
+            <span class="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30">Media Ops</span>
+          </div>
+          <p class="text-xs text-slate-400">Automated Video-to-Clip Pipeline &amp; n8n Orchestration Engine</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div id="healthPills" class="hidden md:flex items-center gap-1.5 mr-2 text-[11px]">
+          <span class="px-2 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-400">Checking health...</span>
+        </div>
+
+        <label class="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-900 border border-slate-800 px-2.5 py-1.5 rounded-lg cursor-pointer select-none">
+          <input id="autoRefreshToggle" type="checkbox" checked class="accent-sky-500 rounded" />
+          <span>Auto-refresh</span>
+        </label>
+
+        <a href="/api/n8n/workflow" download="clipflow_n8n_workflow.json"
+           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+          <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/>
+          </svg>
+          Download n8n JSON
+        </a>
+
+        <button onclick="openIngestModal()"
+                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-lg shadow-sky-900/30 transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+          </svg>
+          Ingest Video / Run Demo
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- KPI Grid -->
+    <section id="kpiGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Videos Processed</div>
+        <div id="kpiJobs" class="mt-1.5 text-2xl font-bold text-white">—</div>
+        <div id="kpiJobsSub" class="mt-1 text-[11px] text-slate-500">Total ingested jobs</div>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Clips Rendered</div>
+        <div id="kpiClips" class="mt-1.5 text-2xl font-bold text-sky-400">—</div>
+        <div id="kpiClipsSub" class="mt-1 text-[11px] text-slate-500">MP4 + JPG + SRT</div>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Avg Virality</div>
+        <div id="kpiVirality" class="mt-1.5 text-2xl font-bold text-emerald-400">—</div>
+        <div class="mt-1 text-[11px] text-slate-500">AI score (1–100)</div>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Success Rate</div>
+        <div id="kpiSuccessRate" class="mt-1.5 text-2xl font-bold text-white">—</div>
+        <div id="kpiRetriesSub" class="mt-1 text-[11px] text-slate-500">Retries absorbed: —</div>
+      </div>
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Open DLQ Items</div>
+        <div id="kpiDlq" class="mt-1.5 text-2xl font-bold text-amber-400">—</div>
+        <div id="kpiDlqSub" class="mt-1 text-[11px] text-slate-500">Ready for 1-click replay</div>
+      </div>
+      <div class="bg-gradient-to-br from-emerald-950/60 to-slate-900 border border-emerald-800/40 rounded-xl p-4">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-emerald-300/90">Est. ROI Saved</div>
+        <div id="kpiRoiCost" class="mt-1.5 text-2xl font-bold text-emerald-400">—</div>
+        <div id="kpiRoiHours" class="mt-1 text-[11px] text-emerald-300/70">— hrs manual editing</div>
+      </div>
+    </section>
+
+    <!-- Tabs -->
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+      <nav class="flex items-center gap-2" aria-label="Dashboard tabs">
+        <button data-tab="gallery" onclick="switchTab('gallery')"
+                class="tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold transition bg-sky-500/15 text-sky-300 border border-sky-500/30">
+          Clip Gallery &amp; Jobs
+        </button>
+        <button data-tab="dlq" onclick="switchTab('dlq')"
+                class="tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold transition bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200">
+          Dead-Letter Queue <span id="tabDlqBadge" class="ml-1.5 px-1.5 py-0.5 text-[10px] rounded-full bg-amber-500/20 text-amber-300 hidden">0</span>
+        </button>
+        <button data-tab="notifications" onclick="switchTab('notifications')"
+                class="tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold transition bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200">
+          Notification Stream
+        </button>
+      </nav>
+      <div class="flex items-center gap-2 text-xs text-slate-400">
+        <span id="lastRefreshLabel">Waiting for initial sync...</span>
+        <button onclick="refreshAll(true)" class="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 transition">
+          Refresh
+        </button>
+      </div>
+    </div>
+
+    <!-- Tab: Gallery & Jobs -->
+    <section id="tab-gallery" class="space-y-8">
+      <div>
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Playable Rendered Clips</h2>
+          <span id="clipCountLabel" class="text-xs text-slate-500">0 clips</span>
+        </div>
+        <div id="clipGallery" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div class="col-span-full text-center py-12 text-slate-500 text-sm bg-slate-900/40 rounded-xl border border-slate-800/80">
+            Loading rendered clips...
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Ingestion Jobs Ledger</h2>
+          <span class="text-xs text-slate-500">Click Inspect to view immutable Audit Trail</span>
+        </div>
+        <div class="overflow-x-auto bg-slate-900/70 border border-slate-800 rounded-xl">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-900 text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800">
+              <tr>
+                <th class="py-3 px-4">Job</th>
+                <th class="py-3 px-3">Source / Tier</th>
+                <th class="py-3 px-3">Status</th>
+                <th class="py-3 px-3">Clips / Aspect</th>
+                <th class="py-3 px-3">Retries</th>
+                <th class="py-3 px-3">Latency</th>
+                <th class="py-3 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="jobsTableBody" class="divide-y divide-slate-800/70">
+              <tr><td colspan="7" class="py-8 text-center text-slate-500">Loading jobs...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab: DLQ -->
+    <section id="tab-dlq" class="hidden space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Dead-Letter Queue</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Permanent codec failures and exhausted retries mirrored to <code>data/dlq/dead_letter_queue.jsonl</code>.</p>
+        </div>
+      </div>
+      <div id="dlqContainer" class="space-y-3">
+        <div class="text-center py-12 text-slate-500 text-sm bg-slate-900/40 rounded-xl border border-slate-800">
+          Loading dead-letter queue...
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab: Notifications -->
+    <section id="tab-notifications" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Notification Dispatch Stream</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Slack Block Kit, Telegram HTML, and webhook callback payloads.</p>
+        </div>
+        <select id="notifChannelFilter" onchange="renderNotifications()"
+                class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
+          <option value="">All channels</option>
+          <option value="slack">Slack</option>
+          <option value="telegram">Telegram</option>
+          <option value="callback">Callback</option>
+        </select>
+      </div>
+      <div id="notificationsContainer" class="space-y-3">
+        <div class="text-center py-12 text-slate-500 text-sm bg-slate-900/40 rounded-xl border border-slate-800">
+          Loading notification stream...
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Ingest / Demo Modal -->
+  <div id="ingestModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="w-full max-w-2xl bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-white">Ingest Video or Run Live Demo</h3>
+          <p class="text-xs text-slate-400">Upload your own clip or trigger realistic pipeline &amp; fault-tolerance presets.</p>
+        </div>
+        <button onclick="closeIngestModal()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-5">
+        <!-- Quick Presets -->
+        <div>
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">One-Click Pipeline Presets</div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button type="button" onclick="runPreset('news')"
+                    class="preset-btn text-left p-3 rounded-xl bg-slate-800/80 hover:bg-sky-500/15 border border-slate-700 hover:border-sky-500/50 transition">
+              <div class="text-xs font-semibold text-sky-300">News Broadcast Sample</div>
+              <div class="text-[11px] text-slate-400 mt-1">Renders 3 vertical 9:16 clips + SRT + JPG</div>
+            </button>
+            <button type="button" onclick="runPreset('retry')"
+                    class="preset-btn text-left p-3 rounded-xl bg-slate-800/80 hover:bg-amber-500/15 border border-slate-700 hover:border-amber-500/50 transition">
+              <div class="text-xs font-semibold text-amber-300">Backoff Retry Recovery</div>
+              <div class="text-[11px] text-slate-400 mt-1">Injects 2 transient timeouts then recovers</div>
+            </button>
+            <button type="button" onclick="runPreset('dlq')"
+                    class="preset-btn text-left p-3 rounded-xl bg-slate-800/80 hover:bg-rose-500/15 border border-slate-700 hover:border-rose-500/50 transition">
+              <div class="text-xs font-semibold text-rose-300">DLQ Failure Simulation</div>
+              <div class="text-[11px] text-slate-400 mt-1">Routes permanent failure to DLQ for replay</div>
+            </button>
+          </div>
+        </div>
+
+        <div class="relative flex items-center">
+          <div class="flex-grow border-t border-slate-800"></div>
+          <span class="flex-shrink mx-3 text-[10px] uppercase tracking-widest text-slate-500">Or upload custom video</span>
+          <div class="flex-grow border-t border-slate-800"></div>
+        </div>
+
+        <!-- Multipart Upload Form -->
+        <form id="uploadForm" onsubmit="submitUpload(event)" class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Video File (.mp4, .mov, .mkv, .webm)</label>
+              <input id="uploadFile" name="file" type="file" accept=".mp4,.mov,.mkv,.webm" required
+                     class="block w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-500/20 file:text-sky-300 hover:file:bg-sky-500/30 bg-slate-950 border border-slate-700 rounded-lg p-1" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Title (optional)</label>
+              <input name="title" type="text" placeholder="Episode 42: Studio Keynote"
+                     class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Aspect Ratio</label>
+              <select name="target_aspect_ratio"
+                      class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100">
+                <option value="9:16">9:16 (Reels / Shorts)</option>
+                <option value="1:1">1:1 (LinkedIn / Feed)</option>
+                <option value="16:9">16:9 (YouTube)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Max Clips</label>
+              <input name="max_clips" type="number" min="1" max="10" value="3"
+                     class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Source Label</label>
+              <input name="source" type="text" value="dashboard_upload"
+                     class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Idempotency Key (optional)</label>
+              <input name="idempotency_key" type="text" placeholder="ep-42-cut-v1"
+                     class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-400 mb-1">Webhook Callback URL (optional)</label>
+              <input name="webhook_callback_url" type="url" placeholder="https://n8n.example.com/webhook/done"
+                     class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-medium text-slate-400 mb-1">Transcript Text or JSON Segments (optional)</label>
+            <textarea name="transcript" rows="2" placeholder="Paste transcript text or leave blank for auto Whisper/Mock analysis..."
+                      class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500"></textarea>
+          </div>
+
+          <div class="flex items-center justify-between pt-2">
+            <span id="ingestStatus" class="text-xs text-slate-400"></span>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="closeIngestModal()" class="px-3 py-2 rounded-lg text-xs text-slate-300 bg-slate-800 hover:bg-slate-700">Cancel</button>
+              <button id="uploadSubmitBtn" type="submit"
+                      class="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">
+                Upload &amp; Process
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Job Inspector Modal -->
+  <div id="inspectorModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="w-full max-w-3xl bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 id="inspectorTitle" class="text-base font-bold text-white">Job Inspector</h3>
+          <p id="inspectorSubtitle" class="text-xs text-slate-400 font-mono"></p>
+        </div>
+        <button onclick="closeInspector()" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div id="inspectorBody" class="p-5 overflow-y-auto space-y-5 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 space-y-2 max-w-sm"></div>
+
+  <script>
+    const state = {
+      activeTab: 'gallery',
+      jobs: [],
+      dlq: [],
+      notifications: [],
+      metrics: null,
+      health: null,
+      timer: null,
+      busy: false,
+    };
+
+    const STATUS_STYLES = {
+      SUCCESS: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+      FAILED: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+      PROCESSING: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+      RETRYING: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+      PENDING: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
+    };
+
+    const PILLAR_STYLES = {
+      BREAKING_INSIGHT: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+      TACTICAL_TIP: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+      FOUNDER_STORY: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+      CONTROVERSIAL_TAKE: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    };
+
+    function esc(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return '—';
+      try {
+        return new Date(iso).toLocaleString();
+      } catch {
+        return iso;
+      }
+    }
+
+    function fmtBytes(bytes) {
+      if (!bytes) return '0 B';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / 1048576).toFixed(2)} MB`;
+    }
+
+    function showToast(message, tone = 'info') {
+      const colors = {
+        info: 'bg-slate-800 border-sky-500/40 text-slate-100',
+        success: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-100',
+        error: 'bg-rose-950/90 border-rose-500/50 text-rose-100',
+        warning: 'bg-amber-950/90 border-amber-500/50 text-amber-100',
+      };
+      const el = document.createElement('div');
+      el.className = `px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition ${colors[tone] || colors.info}`;
+      el.textContent = message;
+      document.getElementById('toastContainer').appendChild(el);
+      setTimeout(() => { el.remove(); }, 4000);
+    }
+
+    function isAnyVideoPlaying() {
+      const videos = document.querySelectorAll('video');
+      for (const v of videos) {
+        if (!v.paused && !v.ended) return true;
+      }
+      return false;
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        const active = btn.dataset.tab === tab;
+        btn.className = active
+          ? 'tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold transition bg-sky-500/15 text-sky-300 border border-sky-500/30'
+          : 'tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold transition bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200';
+      });
+      ['gallery', 'dlq', 'notifications'].forEach((name) => {
+        document.getElementById(`tab-${name}`).classList.toggle('hidden', name !== tab);
+      });
+    }
+
+    async function fetchJson(url, opts) {
+      const res = await fetch(url, opts);
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const data = await res.json();
+          msg = data.detail || msg;
+        } catch {}
+        throw new Error(msg);
+      }
+      return res.json();
+    }
+
+    async function refreshAll(manual = false) {
+      if (!manual && isAnyVideoPlaying()) return;
+      try {
+        const [health, metrics, jobs, dlq, notifications] = await Promise.all([
+          fetchJson('/health'),
+          fetchJson('/api/metrics'),
+          fetchJson('/api/jobs?limit=50'),
+          fetchJson('/api/dlq?limit=100'),
+          fetchJson('/api/notifications?limit=100'),
+        ]);
+        state.health = health;
+        state.metrics = metrics;
+        state.jobs = jobs;
+        state.dlq = dlq;
+        state.notifications = notifications;
+
+        renderHealth();
+        renderKpis();
+        renderGalleryAndJobs();
+        renderDlq();
+        renderNotifications();
+
+        document.getElementById('lastRefreshLabel').textContent = `Synced ${new Date().toLocaleTimeString()}`;
+      } catch (err) {
+        if (manual) showToast(`Refresh failed: ${err.message}`, 'error');
+      }
+    }
+
+    function renderHealth() {
+      const h = state.health;
+      if (!h) return;
+      const dbOk = h.database && h.database.status === 'ok';
+      const ffOk = h.ffmpeg && h.ffmpeg.available;
+      const pill = (label, ok) =>
+        `<span class="inline-flex items-center gap-1 px-2 py-1 rounded-md border ${
+          ok ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+        }"><span class="w-1.5 h-1.5 rounded-full ${ok ? 'bg-emerald-400' : 'bg-rose-400'}"></span>${esc(label)}</span>`;
+
+      document.getElementById('healthPills').innerHTML = [
+        pill(`DB: ${h.database?.dialect || '?'}`, dbOk),
+        pill('FFmpeg', ffOk),
+        pill(`AI: ${h.ai_provider_active}`, true),
+        pill(`Alerts: ${h.notification_mode}`, true),
+      ].join('');
+    }
+
+    function renderKpis() {
+      const m = state.metrics;
+      if (!m) return;
+      document.getElementById('kpiJobs').textContent = m.total_jobs;
+      document.getElementById('kpiJobsSub').textContent = `${m.succeeded_jobs} ok · ${m.failed_jobs} failed`;
+      document.getElementById('kpiClips').textContent = m.total_clips;
+      document.getElementById('kpiVirality').textContent = m.total_clips ? `${m.avg_virality_score}` : '—';
+      document.getElementById('kpiSuccessRate').textContent = m.total_jobs ? `${m.success_rate_pct}%` : '—';
+      document.getElementById('kpiRetriesSub').textContent = `Retries absorbed: ${m.total_retries}`;
+      document.getElementById('kpiDlq').textContent = m.open_dlq_count;
+      document.getElementById('kpiDlqSub').textContent = `${m.resolved_dlq_count} resolved`;
+      document.getElementById('kpiRoiCost').textContent = `$${Number(m.est_cost_saved_usd).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+      document.getElementById('kpiRoiHours').textContent = `${m.est_hours_saved} hrs manual editing`;
+
+      const badge = document.getElementById('tabDlqBadge');
+      badge.textContent = m.open_dlq_count;
+      badge.classList.toggle('hidden', m.open_dlq_count === 0);
+    }
+
+    function renderGalleryAndJobs() {
+      const allClips = [];
+      for (const job of state.jobs) {
+        for (const clip of job.clips || []) {
+          allClips.push({ ...clip, job_title: job.title, job_source: job.source });
+        }
+      }
+      document.getElementById('clipCountLabel').textContent = `${allClips.length} clip${allClips.length === 1 ? '' : 's'}`;
+
+      const gallery = document.getElementById('clipGallery');
+      if (!allClips.length) {
+        gallery.innerHTML = `<div class="col-span-full text-center py-12 text-slate-400 text-sm bg-slate-900/50 rounded-xl border border-dashed border-slate-700">
+          No clips rendered yet. Click <strong>Ingest Video / Run Demo</strong> above to generate playable clips!
+        </div>`;
+      } else {
+        gallery.innerHTML = allClips.map((c) => {
+          const frameClass = c.aspect_ratio === '1:1' ? 'video-frame-square' : c.aspect_ratio === '16:9' ? 'video-frame-wide' : 'video-frame-vertical';
+          const pillarStyle = PILLAR_STYLES[c.content_pillar] || 'bg-slate-800 text-slate-300 border-slate-700';
+          const tagsStr = (c.hashtags || []).join(' ');
+          const copyPayload = `${c.hook_title}\n\n${c.caption}\n\n${tagsStr}`;
+          return `
+            <article class="bg-slate-900/85 border border-slate-800 rounded-2xl overflow-hidden flex flex-col shadow-lg">
+              <div class="relative bg-black flex items-center justify-center max-h-[380px] overflow-hidden">
+                <video controls preload="metadata" poster="${esc(c.thumbnail_url)}"
+                       class="${frameClass} max-h-[380px] w-full object-contain bg-black">
+                  <source src="${esc(c.stream_url)}" type="video/mp4" />
+                </video>
+                <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5 pointer-events-none">
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/90 text-slate-950 shadow">
+                    Virality ${c.virality_score}/100
+                  </span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-950/80 text-slate-200 border border-slate-700">
+                    ${esc(c.aspect_ratio)} · ${c.width}x${c.height}
+                  </span>
+                </div>
+              </div>
+              <div class="p-4 flex-1 flex flex-col gap-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold border ${pillarStyle}">${esc(c.content_pillar)}</span>
+                  <span class="text-[11px] text-slate-500 font-mono">${c.start_sec.toFixed(1)}s–${c.end_sec.toFixed(1)}s (${c.duration_sec.toFixed(1)}s)</span>
+                </div>
+                <h3 class="text-sm font-bold text-white leading-snug">${esc(c.hook_title)}</h3>
+                <p class="text-xs text-slate-400 leading-relaxed line-clamp-3">${esc(c.caption)}</p>
+                <p class="text-[11px] text-sky-400/90 break-words">${esc(tagsStr)}</p>
+                <div class="mt-auto pt-2 border-t border-slate-800/80 flex flex-wrap gap-1.5">
+                  <button onclick='copyText(${JSON.stringify(copyPayload)}, "Caption & hashtags copied!")'
+                          class="flex-1 min-w-[100px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 transition">
+                    Copy Caption
+                  </button>
+                  <a href="${esc(c.download_url)}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">MP4</a>
+                  <a href="${esc(c.srt_url)}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">SRT</a>
+                  <button onclick="openInspector('${esc(c.job_id)}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Audit</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('');
+      }
+
+      const tbody = document.getElementById('jobsTableBody');
+      if (!state.jobs.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-500">No jobs recorded yet.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = state.jobs.map((j) => {
+        const badge = STATUS_STYLES[j.status] || STATUS_STYLES.PENDING;
+        return `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-3 px-4">
+              <div class="font-semibold text-white">${esc(j.title)}</div>
+              <div class="text-[10px] text-slate-500 font-mono">${esc(j.id.slice(0, 8))} · ${esc(fmtTime(j.created_at))}</div>
+            </td>
+            <td class="py-3 px-3">
+              <div class="text-slate-200">${esc(j.source)}</div>
+              <div class="text-[10px] text-slate-500 font-mono">tier: ${esc(j.idempotency_tier)}</div>
+            </td>
+            <td class="py-3 px-3">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badge}">${esc(j.status)}</span>
+            </td>
+            <td class="py-3 px-3 text-slate-300">
+              ${(j.clips || []).length} clips <span class="text-slate-500">(${esc(j.target_aspect_ratio)})</span>
+            </td>
+            <td class="py-3 px-3 font-mono ${j.retry_count > 0 ? 'text-amber-300' : 'text-slate-400'}">${j.retry_count}</td>
+            <td class="py-3 px-3 font-mono text-slate-400">${j.processing_ms != null ? `${j.processing_ms} ms` : '—'}</td>
+            <td class="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+              <button onclick="openInspector('${esc(j.id)}')" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Inspect</button>
+              ${j.status === 'FAILED' ? `<button onclick="reprocessJob('${esc(j.id)}')" class="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-semibold">Replay</button>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderDlq() {
+      const container = document.getElementById('dlqContainer');
+      if (!state.dlq.length) {
+        container.innerHTML = `<div class="text-center py-12 text-slate-400 text-sm bg-slate-900/40 rounded-xl border border-slate-800">Dead-Letter Queue is clean. Zero failed payloads recorded.</div>`;
+        return;
+      }
+      container.innerHTML = state.dlq.map((item) => `
+        <div class="bg-slate-900/80 border ${item.resolved ? 'border-slate-800 opacity-75' : 'border-rose-500/40'} rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="space-y-1.5 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${item.resolved ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-rose-500/15 text-rose-300 border-rose-500/30'}">
+                ${item.resolved ? 'RESOLVED' : 'OPEN'}
+              </span>
+              <span class="text-xs font-mono text-amber-300">${esc(item.error_type)}</span>
+              <span class="text-[11px] text-slate-500">source: ${esc(item.source)} · retries: ${item.retry_count} · ${esc(fmtTime(item.created_at))}</span>
+            </div>
+            <p class="text-xs text-slate-200 break-words">${esc(item.error_message)}</p>
+            <div class="text-[10px] text-slate-500 font-mono">
+              dlq: ${esc(item.id.slice(0, 8))} · idem: ${esc(item.idempotency_key)}
+              ${item.resolution_note ? ` · note: ${esc(item.resolution_note)}` : ''}
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            ${item.job_id ? `<button onclick="openInspector('${esc(item.job_id)}')" class="px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Inspect</button>` : ''}
+            ${!item.resolved ? `
+              <button onclick="resolveDlq('${esc(item.id)}', true)" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition">
+                Replay &amp; Resolve
+              </button>
+              <button onclick="resolveDlq('${esc(item.id)}', false)" class="px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
+                Dismiss
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderNotifications() {
+      const filter = document.getElementById('notifChannelFilter').value;
+      const items = filter ? state.notifications.filter((n) => n.channel === filter) : state.notifications;
+      const container = document.getElementById('notificationsContainer');
+      if (!items.length) {
+        container.innerHTML = `<div class="text-center py-12 text-slate-400 text-sm bg-slate-900/40 rounded-xl border border-slate-800">No notifications recorded for this filter.</div>`;
+        return;
+      }
+      container.innerHTML = items.map((n) => {
+        const channelColor = n.channel === 'slack' ? 'text-violet-300 bg-violet-500/15 border-violet-500/30'
+          : n.channel === 'telegram' ? 'text-sky-300 bg-sky-500/15 border-sky-500/30'
+          : 'text-amber-300 bg-amber-500/15 border-amber-500/30';
+        const preview = n.payload_json?.text || JSON.stringify(n.payload_json);
+        return `
+          <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${channelColor}">${esc(n.channel)}</span>
+                <span class="text-xs font-semibold text-white">${esc(n.event_type)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-300 border border-slate-700">${esc(n.status)} · ${esc(n.mode)}</span>
+              </div>
+              <span class="text-[11px] text-slate-500">${esc(fmtTime(n.created_at))}</span>
+            </div>
+            <p class="text-xs text-slate-300 bg-slate-950/70 border border-slate-800/80 rounded-lg p-2.5 whitespace-pre-wrap">${esc(preview.replace(/<[^>]+>/g, ''))}</p>
+            <details class="text-[11px] text-slate-400">
+              <summary class="cursor-pointer hover:text-slate-200 select-none">View raw payload JSON (${esc(n.target)})</summary>
+              <pre class="mt-2 p-3 bg-slate-950 border border-slate-800 rounded-lg overflow-x-auto text-[10px] text-emerald-300">${esc(JSON.stringify(n.payload_json, null, 2))}</pre>
+            </details>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function copyText(text, msg) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(msg || 'Copied!', 'success');
+      } catch {
+        showToast('Clipboard copy failed in this browser context.', 'warning');
+      }
+    }
+
+    function openIngestModal() {
+      document.getElementById('ingestStatus').textContent = '';
+      const m = document.getElementById('ingestModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+
+    function closeIngestModal() {
+      const m = document.getElementById('ingestModal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function setIngestBusy(busy, message = '') {
+      state.busy = busy;
+      document.getElementById('ingestStatus').textContent = message;
+      document.getElementById('uploadSubmitBtn').disabled = busy;
+      document.querySelectorAll('.preset-btn').forEach((b) => { b.disabled = busy; b.classList.toggle('opacity-50', busy); });
+    }
+
+    async function runPreset(kind) {
+      const tag = Math.random().toString(36).slice(2, 8);
+      const presets = {
+        news: {
+          source: 'n8n_preset',
+          title: `News Broadcast Demo (${tag})`,
+          video_source: 'sample_news_broadcast.mp4',
+          target_aspect_ratio: '9:16',
+          max_clips: 3,
+        },
+        retry: {
+          source: 'n8n_preset',
+          title: `Backoff Retry Recovery (${tag})`,
+          video_source: 'sample_news_broadcast.mp4',
+          target_aspect_ratio: '9:16',
+          max_clips: 2,
+          simulate_transient_failures: 2,
+        },
+        dlq: {
+          source: 'n8n_preset',
+          title: `DLQ Fault Injection (${tag})`,
+          video_source: 'sample_news_broadcast.mp4',
+          target_aspect_ratio: '9:16',
+          max_clips: 2,
+          simulate_failure: true,
+        },
+      };
+      setIngestBusy(true, 'Running FFmpeg pipeline...');
+      try {
+        const res = await fetchJson('/webhook/video-ingest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': `preset-${kind}-${tag}` },
+          body: JSON.stringify(presets[kind]),
+        });
+        await refreshAll(true);
+        closeIngestModal();
+        if (res.job.status === 'FAILED') {
+          showToast(`Job routed to DLQ (${res.dlq_id?.slice(0, 8)}). Open Dead-Letter Queue to replay!`, 'warning');
+          switchTab('dlq');
+        } else {
+          showToast(`Rendered ${res.job.clips.length} clip(s) (${res.job.retry_count} retries)!`, 'success');
+          switchTab('gallery');
+        }
+      } catch (err) {
+        showToast(`Preset failed: ${err.message}`, 'error');
+      } finally {
+        setIngestBusy(false, '');
+      }
+    }
+
+    async function submitUpload(event) {
+      event.preventDefault();
+      const form = event.target;
+      const fd = new FormData(form);
+      setIngestBusy(true, 'Uploading & rendering clips with FFmpeg...');
+      try {
+        const res = await fetchJson('/webhook/video-ingest', { method: 'POST', body: fd });
+        await refreshAll(true);
+        form.reset();
+        closeIngestModal();
+        showToast(
+          res.idempotent_replay
+            ? `Idempotent replay matched job ${res.job.id.slice(0, 8)}`
+            : `Processed '${res.job.title}' (${res.job.clips.length} clips)!`,
+          res.idempotent_replay ? 'info' : 'success'
+        );
+        switchTab('gallery');
+      } catch (err) {
+        showToast(`Upload failed: ${err.message}`, 'error');
+      } finally {
+        setIngestBusy(false, '');
+      }
+    }
+
+    async function reprocessJob(jobId) {
+      showToast('Replaying job with FFmpeg...', 'info');
+      try {
+        const job = await fetchJson(`/api/jobs/${jobId}/reprocess`, { method: 'POST' });
+        await refreshAll(true);
+        showToast(`Replay finished: ${job.status} (${job.clips.length} clips).`, job.status === 'SUCCESS' ? 'success' : 'warning');
+      } catch (err) {
+        showToast(`Replay failed: ${err.message}`, 'error');
+      }
+    }
+
+    async function resolveDlq(dlqId, reprocess) {
+      showToast(reprocess ? 'Replaying & resolving DLQ item...' : 'Dismissing DLQ item...', 'info');
+      try {
+        const res = await fetchJson(`/api/dlq/${dlqId}/resolve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            resolution_note: reprocess ? 'Replayed via Media Ops Dashboard' : 'Dismissed via Media Ops Dashboard',
+            reprocess,
+          }),
+        });
+        await refreshAll(true);
+        showToast(
+          reprocess
+            ? `Replayed & resolved! Rendered ${(res.reprocessed_job?.clips || []).length} clip(s).`
+            : 'DLQ item marked resolved.',
+          'success'
+        );
+      } catch (err) {
+        showToast(`DLQ action failed: ${err.message}`, 'error');
+      }
+    }
+
+    async function openInspector(jobId) {
+      const m = document.getElementById('inspectorModal');
+      const body = document.getElementById('inspectorBody');
+      body.innerHTML = `<div class="py-10 text-center text-slate-400">Loading job audit trail...</div>`;
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      try {
+        const job = await fetchJson(`/api/jobs/${jobId}`);
+        document.getElementById('inspectorTitle').textContent = job.title;
+        document.getElementById('inspectorSubtitle').textContent = `${job.id} · ${job.idempotency_tier}: ${job.idempotency_key}`;
+        const badge = STATUS_STYLES[job.status] || STATUS_STYLES.PENDING;
+        body.innerHTML = `
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-[10px] uppercase text-slate-500">Status</div>
+              <div class="mt-1"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge}">${esc(job.status)}</span></div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-[10px] uppercase text-slate-500">Source Media</div>
+              <div class="mt-1 text-slate-200 font-mono">${job.source_width || '?'}x${job.source_height || '?'} · ${job.duration_sec ? job.duration_sec.toFixed(1) + 's' : '—'}</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-[10px] uppercase text-slate-500">AI Provider</div>
+              <div class="mt-1 text-sky-300 font-mono">${esc(job.ai_provider_used || 'pending')}</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-[10px] uppercase text-slate-500">Latency / Retries</div>
+              <div class="mt-1 text-slate-200 font-mono">${job.processing_ms ?? 0} ms · ${job.retry_count}x</div>
+            </div>
+          </div>
+          ${job.error_message ? `<div class="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 font-mono">${esc(job.error_message)}</div>` : ''}
+          <div>
+            <h4 class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Immutable Audit Trail (${(job.audit_logs || []).length} events)</h4>
+            <div class="space-y-2 border-l-2 border-slate-800 pl-4">
+              ${(job.audit_logs || []).map((log) => {
+                const dot = log.level === 'ERROR' ? 'bg-rose-400' : log.level === 'WARNING' ? 'bg-amber-400' : 'bg-sky-400';
+                return `
+                  <div class="relative bg-slate-950/70 border border-slate-800/80 rounded-lg p-2.5">
+                    <span class="absolute -left-[22px] top-3.5 w-2.5 h-2.5 rounded-full ${dot} ring-4 ring-slate-900"></span>
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-mono font-semibold text-white">${esc(log.step)} <span class="text-slate-500">(attempt ${log.attempt})</span></span>
+                      <span class="text-[10px] text-slate-500">${esc(fmtTime(log.created_at))}</span>
+                    </div>
+                    <p class="mt-1 text-slate-300">${esc(log.message)}</p>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      } catch (err) {
+        body.innerHTML = `<div class="p-4 text-rose-300">Failed to load job details: ${esc(err.message)}</div>`;
+      }
+    }
+
+    function closeInspector() {
+      const m = document.getElementById('inspectorModal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function setupPolling() {
+      if (state.timer) clearInterval(state.timer);
+      state.timer = setInterval(() => {
+        if (document.getElementById('autoRefreshToggle').checked && !state.busy) {
+          refreshAll(false);
+        }
+      }, 6000);
+    }
+
+    refreshAll(true);
+    setupPolling();
+  </script>
+</body>
+</html>

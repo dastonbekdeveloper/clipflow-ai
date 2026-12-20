@@ -1,0 +1,47 @@
+[
+  {
+    "start_sec": 0.0,
+    "end_sec": 2.4,
+    "text": "Good evening from the Global Tech Desk: AI post-production just crossed a major tipping point."
+  },
+  {
+    "start_sec": 2.4,
+    "end_sec": 4.9,
+    "text": "Newsrooms running automated FFmpeg pipelines are cutting clip turnaround times by eighty-two percent."
+  },
+  {
+    "start_sec": 4.9,
+    "end_sec": 7.0,
+    "text": "Every long-form broadcast turns into scored vertical reels before the show even wraps."
+  },
+  {
+    "start_sec": 7.0,
+    "end_sec": 9.4,
+    "text": "Here is the exact three-step blueprint powered by n8n webhooks and structured AI outputs."
+  },
+  {
+    "start_sec": 9.4,
+    "end_sec": 11.8,
+    "text": "Step one ingests raw MP4s with idempotency guards; step two scores hooks and subtitle cues."
+  },
+  {
+    "start_sec": 11.8,
+    "end_sec": 14.0,
+    "text": "Step three gates Slack approvals at a virality score of seventy-five or higher automatically."
+  },
+  {
+    "start_sec": 14.0,
+    "end_sec": 16.4,
+    "text": "One podcast agency reclaimed over one hundred forty editing hours every single month."
+  },
+  {
+    "start_sec": 16.4,
+    "end_sec": 18.8,
+    "text": "Exponential backoff retries absorb transient LLM timeouts while dead-letter queues catch bad codecs."
+  },
+  {
+    "start_sec": 18.8,
+    "end_sec": 21.0,
+    "text": "Manual clipping studios face a simple choice in 2026: automate the pipeline or fall behind."
+  }
+]
