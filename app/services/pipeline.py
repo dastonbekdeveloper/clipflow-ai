@@ -599,8 +599,8 @@ class VideoPipelineService:
         if isinstance(job.raw_payload_json, dict):
             transcript_text = job.raw_payload_json.get("transcript")
 
-        # Clear stale mock transcript when replaying under a real speech-to-text provider
-        if job.ai_provider_used == "mock" and self.ai_engine.active_provider in {"local_whisper", "openai", "groq"}:
+        # Clear stale transcript when replaying under a different real speech-to-text provider
+        if job.ai_provider_used != self.ai_engine.active_provider and self.ai_engine.active_provider in {"local_whisper", "openai", "groq"}:
             job.transcript_json = None
 
         self._add_audit(
