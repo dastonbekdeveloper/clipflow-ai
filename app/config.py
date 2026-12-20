@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 from typing import Literal
 
@@ -25,12 +26,17 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./data/clipflow.db"
     WEBHOOK_API_KEY: str = ""
 
-    AI_PROVIDER: Literal["auto", "openai", "anthropic", "mock"] = "auto"
+    AI_PROVIDER: Literal["auto", "openai", "groq", "anthropic", "local_whisper", "mock"] = "auto"
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
     WHISPER_MODEL: str = "whisper-1"
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_WHISPER_MODEL: str = "whisper-large-v3-turbo"
     ANTHROPIC_API_KEY: str = ""
     ANTHROPIC_MODEL: str = "claude-3-5-sonnet-20241022"
+    LOCAL_WHISPER_MODEL: str = "base"
 
     DATA_DIR: str = "./data"
     SAMPLE_DATA_DIR: str = "./sample_data"
@@ -117,20 +123,35 @@ class Settings(BaseSettings):
         ):
             directory.mkdir(parents=True, exist_ok=True)
 
+    def is_local_whisper_available(self) -> bool:
+        """Return True when optional faster-whisper package is installed locally."""
+        try:
+            return importlib.util.find_spec("faster_whisper") is not None
+        except Exception:
+            return False
+
     def resolve_ai_provider(self) -> str:
-        """Resolve effective AI provider based on setting and available API keys."""
+        """Resolve effective AI provider based on setting, API keys, and local Whisper."""
         requested = self.AI_PROVIDER.lower()
         if requested == "mock":
             return "mock"
         if requested == "openai":
             return "openai" if self.OPENAI_API_KEY.strip() else "mock"
+        if requested == "groq":
+            return "groq" if self.GROQ_API_KEY.strip() else "mock"
         if requested == "anthropic":
             return "anthropic" if self.ANTHROPIC_API_KEY.strip() else "mock"
-        # Auto mode: prefer OpenAI -> Anthropic -> zero-key deterministic mock
+        if requested == "local_whisper":
+            return "local_whisper" if self.is_local_whisper_available() else "mock"
+        # Auto mode: OpenAI -> Groq (free tier) -> Anthropic -> Local offline Whisper -> Mock
         if self.OPENAI_API_KEY.strip():
             return "openai"
+        if self.GROQ_API_KEY.strip():
+            return "groq"
         if self.ANTHROPIC_API_KEY.strip():
             return "anthropic"
+        if self.is_local_whisper_available():
+            return "local_whisper"
         return "mock"
 
     @property

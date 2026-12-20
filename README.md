@@ -9,8 +9,10 @@ ClipFlow AI turns raw long-form broadcasts, podcasts, and webinars into **scored
 ## Key Capabilities
 
 - **Unified Ingestion API (`POST /webhook/video-ingest`)**: Accepts both `multipart/form-data` direct video uploads (`.mp4`, `.mov`, `.mkv`, `.webm`) and `application/json` webhook payloads from n8n, Zapier, or Make.
-- **Multi-Provider AI Engine (`AI_PROVIDER=auto|openai|anthropic|mock`)**:
-  - **Live**: OpenAI Whisper transcription + OpenAI Structured Outputs or Anthropic Claude tool-use JSON schema validated with Pydantic v2.
+- **Multi-Provider AI Engine (`AI_PROVIDER=auto|openai|groq|anthropic|local_whisper|mock`)**:
+  - **Free Cloud AI — Groq (`GROQ_API_KEY`)**: Whisper `whisper-large-v3-turbo` + Llama 3.3 70B JSON mode (no credit card required, ideal for Render Free Tier).
+  - **Free Offline AI — Local Whisper (`faster-whisper`)**: Install via `pip install -r requirements-local-whisper.txt` for \$0 CPU transcription + smart transcript-driven highlight analysis with zero API keys.
+  - **Paid Cloud AI — OpenAI / Anthropic**: OpenAI Whisper + GPT Structured Outputs or Anthropic Claude tool-use JSON schema validated with Pydantic v2.
   - **Zero-Key Mock Mode**: Deterministic duration-aware highlight analyzer producing non-overlapping clips, `virality_score` (1–100), `content_pillar`, hooks, captions, hashtags, and synced subtitle cues.
 - **Real FFmpeg Video-to-Clip Rendering**: Cuts exact highlight windows, center-crops & scales cleanly into `9:16` (`540x960`), `1:1` (`720x720`), or `16:9` (`960x540`) H.264/AAC `+faststart` MP4s, extracts crisp `.jpg` cover thumbnails, and writes clip-relative `.srt` subtitles starting at `00:00:00,000`.
 - **Enterprise Reliability**:

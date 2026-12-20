@@ -92,3 +92,59 @@ def test_mock_ai_caps_clip_duration_for_long_videos() -> None:
         assert clip.start_sec >= prev_end
         assert clip_len <= settings.MAX_CLIP_DURATION_SEC + 0.05
         prev_end = clip.end_sec
+
+
+def test_resolve_ai_provider_groq_and_mock() -> None:
+    orig_provider = settings.AI_PROVIDER
+    orig_openai = settings.OPENAI_API_KEY
+    orig_groq = settings.GROQ_API_KEY
+    orig_anthropic = settings.ANTHROPIC_API_KEY
+    try:
+        settings.OPENAI_API_KEY = ""
+        settings.ANTHROPIC_API_KEY = ""
+        settings.GROQ_API_KEY = "gsk_test_free_key"
+        settings.AI_PROVIDER = "auto"
+        assert settings.resolve_ai_provider() == "groq"
+
+        settings.AI_PROVIDER = "mock"
+        assert settings.resolve_ai_provider() == "mock"
+    finally:
+        settings.AI_PROVIDER = orig_provider
+        settings.OPENAI_API_KEY = orig_openai
+        settings.GROQ_API_KEY = orig_groq
+        settings.ANTHROPIC_API_KEY = orig_anthropic
+
+
+def test_transcript_driven_analyzer_uses_real_speech_content() -> None:
+    engine = AIEngine(settings)
+    segments = [
+        TranscriptSegment(
+            start_sec=0.0,
+            end_sec=10.0,
+            text="In this C++ pointers lesson, learn how memory addresses work step by step!",
+        ),
+        TranscriptSegment(
+            start_sec=10.0,
+            end_sec=20.0,
+            text="Never dereference a null pointer because it causes a segmentation fault error.",
+        ),
+        TranscriptSegment(
+            start_sec=20.0,
+            end_sec=30.0,
+            text="Always initialize references and smart pointers cleanly in modern C++ code.",
+        ),
+    ]
+    result, provider = engine.detect_highlights(
+        segments,
+        duration_sec=30.0,
+        max_clips=2,
+        title="Cpp Lesson Five",
+    )
+    assert provider == "mock"
+    assert len(result.clips) >= 1
+    combined_hooks_captions = " ".join(
+        f"{c.hook_title} {c.caption} {' '.join(c.hashtags)}" for c in result.clips
+    ).lower()
+    assert "pointer" in combined_hooks_captions
+    assert "newsroom" not in combined_hooks_captions
+    assert result.clips[0].subtitle_cues[0].start_sec == 0.0

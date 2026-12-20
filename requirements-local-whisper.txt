@@ -1,0 +1,2 @@
+# Optional local offline speech-to-text (keep separate from requirements.txt so Render Free Tier stays slim)
+faster-whisper>=1.1.0
