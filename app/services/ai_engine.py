@@ -280,15 +280,32 @@ class AIEngine:
         min_clip_len = 2.0 if safe_duration >= 2.0 else safe_duration
         possible_clips = max(1, int(safe_duration // min_clip_len))
         clip_count = max(1, min(max_clips, possible_clips, len(_PILLAR_TEMPLATES)))
-        window_len = safe_duration / clip_count
+        max_clip_len = max(5.0, float(self.settings.MAX_CLIP_DURATION_SEC))
+
+        windows: list[tuple[float, float]] = []
+        if safe_duration / clip_count <= max_clip_len:
+            window_len = safe_duration / clip_count
+            for idx in range(clip_count):
+                s = round(idx * window_len, 2)
+                e = round(safe_duration if idx == clip_count - 1 else (idx + 1) * window_len - 0.05, 2)
+                if e <= s:
+                    e = min(safe_duration, s + 1.0)
+                windows.append((s, e))
+        else:
+            step = safe_duration / (clip_count + 1)
+            prev_end = 0.0
+            for idx in range(clip_count):
+                center = step * (idx + 1)
+                s = max(prev_end, center - max_clip_len / 2.0)
+                e = min(safe_duration, s + max_clip_len)
+                s = max(prev_end, e - max_clip_len)
+                if e <= s:
+                    continue
+                windows.append((round(s, 2), round(e, 2)))
+                prev_end = round(min(safe_duration, e + 0.05), 2)
 
         clips: list[HighlightClipPlan] = []
-        for idx in range(clip_count):
-            start_sec = round(idx * window_len, 2)
-            # Leave a tiny 0.05s seam between consecutive clips so ranges never overlap
-            end_sec = round(safe_duration if idx == clip_count - 1 else (idx + 1) * window_len - 0.05, 2)
-            if end_sec <= start_sec:
-                end_sec = min(safe_duration, start_sec + 1.0)
+        for idx, (start_sec, end_sec) in enumerate(windows):
             clip_len = round(end_sec - start_sec, 2)
 
             template = _PILLAR_TEMPLATES[idx % len(_PILLAR_TEMPLATES)]
@@ -391,6 +408,8 @@ class AIEngine:
     ) -> HighlightDetectionResult:
         """Clamp every highlight to [0, duration_sec], enforce chronological non-overlapping windows."""
         safe_duration = max(duration_sec, 1.0)
+        max_clip_len = max(5.0, float(self.settings.MAX_CLIP_DURATION_SEC))
+        max_allowed_len = min(max(max_clip_len * 2.0, 60.0), safe_duration)
         ordered = sorted(result.clips, key=lambda c: c.start_sec)[:max_clips]
         sanitized: list[HighlightClipPlan] = []
         cursor = 0.0
@@ -398,6 +417,8 @@ class AIEngine:
         for clip in ordered:
             start = max(cursor, min(clip.start_sec, safe_duration - 1.0))
             end = min(safe_duration, max(start + 1.0, clip.end_sec))
+            if end - start > max_allowed_len:
+                end = min(safe_duration, start + max_allowed_len)
             if end - start < 0.8 or start >= safe_duration:
                 continue
             cursor = min(safe_duration, end + 0.01)

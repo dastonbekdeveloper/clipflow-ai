@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -46,12 +46,59 @@ from app.services.media_engine import (
     PermanentMediaError,
     get_ffmpeg_status,
 )
-from app.services.pipeline import VideoPipelineService
+from app.services.pipeline import VideoPipelineService, run_pipeline_background
 
 router = APIRouter()
 
 APP_START_TIME = time.monotonic()
 _SAFE_FILENAME_RE = re.compile(r"[^a-zA-Z0-9._-]+")
+
+
+def _extract_job_metadata(job: VideoJob) -> tuple[int | None, str | None, str | None]:
+    file_size_bytes: int | None = None
+    if isinstance(job.raw_payload_json, dict):
+        raw_size = job.raw_payload_json.get("file_size_bytes")
+        if isinstance(raw_size, int) and raw_size >= 0:
+            file_size_bytes = raw_size
+    if file_size_bytes is None and job.source_video_path:
+        try:
+            p = Path(job.source_video_path)
+            if p.exists() and p.is_file():
+                file_size_bytes = p.stat().st_size
+        except OSError:
+            file_size_bytes = None
+
+    latest_step: str | None = None
+    latest_message: str | None = None
+    if job.audit_logs:
+        last_log = job.audit_logs[-1]
+        latest_step = last_log.step
+        latest_message = last_log.message
+    return file_size_bytes, latest_step, latest_message
+
+
+def _serialize_job_summary(job: VideoJob) -> VideoJobSummaryOut:
+    file_size_bytes, latest_step, latest_message = _extract_job_metadata(job)
+    out = VideoJobSummaryOut.model_validate(job)
+    return out.model_copy(
+        update={
+            "source_file_size_bytes": file_size_bytes,
+            "latest_audit_step": latest_step,
+            "latest_audit_message": latest_message,
+        }
+    )
+
+
+def _serialize_job_detail(job: VideoJob) -> VideoJobDetailOut:
+    file_size_bytes, latest_step, latest_message = _extract_job_metadata(job)
+    out = VideoJobDetailOut.model_validate(job)
+    return out.model_copy(
+        update={
+            "source_file_size_bytes": file_size_bytes,
+            "latest_audit_step": latest_step,
+            "latest_audit_message": latest_message,
+        }
+    )
 
 
 def _load_job_detail(db: Session, job_id: str) -> VideoJob | None:
@@ -111,6 +158,8 @@ def _parse_optional_transcript_field(raw_value: str | None) -> tuple[str | None,
 )
 async def ingest_video_webhook(
     request: Request,
+    background_tasks: BackgroundTasks,
+    async_mode: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> IngestResponse:
     """Unified ingestion endpoint accepting BOTH multipart/form-data uploads and JSON webhooks."""
@@ -137,18 +186,38 @@ async def ingest_video_webhook(
                 detail=f"Unsupported file extension '{ext}'. Allowed: {sorted(SUPPORTED_EXTENSIONS)}",
             )
 
-        raw_bytes = await upload.read()
-        if not raw_bytes:
+        # Stream large video uploads to disk in 1 MB chunks to avoid RAM spikes
+        hasher = hashlib.sha256()
+        total_bytes = 0
+        temp_path = cfg.uploads_dir / f".uploading_{uuid.uuid4().hex}{ext}"
+        try:
+            with temp_path.open("wb") as fh:
+                while True:
+                    chunk = await upload.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    hasher.update(chunk)
+                    total_bytes += len(chunk)
+        except Exception as exc:
+            temp_path.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed while saving uploaded video: {exc}",
+            ) from exc
+
+        if total_bytes == 0:
+            temp_path.unlink(missing_ok=True)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Uploaded video file is empty.",
             )
 
-        sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
+        sha256_hex = hasher.hexdigest()
         safe_base = _SAFE_FILENAME_RE.sub("_", Path(orig_name).stem).strip("_") or "video"
         stored_name = f"{sha256_hex[:12]}_{uuid.uuid4().hex[:6]}_{safe_base}{ext}"
         stored_path = cfg.uploads_dir / stored_name
-        stored_path.write_bytes(raw_bytes)
+        temp_path.replace(stored_path)
 
         source = str(form.get("source") or "upload").strip() or "upload"
         title = str(form.get("title") or Path(orig_name).stem.replace("_", " ").title()).strip()
@@ -176,19 +245,22 @@ async def ingest_video_webhook(
         except ValueError:
             simulate_transient = 0
 
+        async_processing = async_mode or str(form.get("async_processing") or "").lower() in {"true", "1", "yes"}
+
         raw_payload: dict[str, Any] = {
             "mode": "multipart",
             "source": source,
             "title": title,
             "filename": orig_name,
-            "file_size_bytes": len(raw_bytes),
+            "file_size_bytes": total_bytes,
             "file_sha256": sha256_hex,
             "target_aspect_ratio": aspect_ratio,
             "max_clips": max_clips,
             "transcript": transcript_text,
+            "async_processing": async_processing,
         }
 
-        job, is_replay, dlq_id = pipeline.ingest_and_process(
+        common_kwargs = dict(
             db=db,
             source=source,
             title=title,
@@ -207,6 +279,19 @@ async def ingest_video_webhook(
             simulate_transient_failures=simulate_transient,
             raw_payload=raw_payload,
         )
+        if async_processing:
+            job, is_replay, dlq_id = pipeline.register_job(**common_kwargs)
+            if not is_replay:
+                background_tasks.add_task(
+                    run_pipeline_background,
+                    job.id,
+                    transcript_text,
+                    transcript_segments,
+                    simulate_failure,
+                    simulate_transient,
+                )
+        else:
+            job, is_replay, dlq_id = pipeline.ingest_and_process(**common_kwargs)
     else:
         try:
             body_json = await request.json()
@@ -233,7 +318,7 @@ async def ingest_video_webhook(
             ) from exc
 
         title = (req.title or Path(req.video_source).stem.replace("_", " ").title()).strip()
-        job, is_replay, dlq_id = pipeline.ingest_and_process(
+        json_kwargs = dict(
             db=db,
             source=req.source,
             title=title,
@@ -251,13 +336,26 @@ async def ingest_video_webhook(
             simulate_transient_failures=req.simulate_transient_failures,
             raw_payload=req.model_dump(mode="json"),
         )
+        if async_mode:
+            job, is_replay, dlq_id = pipeline.register_job(**json_kwargs)
+            if not is_replay:
+                background_tasks.add_task(
+                    run_pipeline_background,
+                    job.id,
+                    req.transcript,
+                    req.transcript_segments,
+                    req.simulate_failure,
+                    req.simulate_transient_failures,
+                )
+        else:
+            job, is_replay, dlq_id = pipeline.ingest_and_process(**json_kwargs)
 
     detailed = _load_job_detail(db, job.id)
     assert detailed is not None
     return IngestResponse(
         idempotent_replay=is_replay,
         dlq_id=dlq_id,
-        job=VideoJobDetailOut.model_validate(detailed),
+        job=_serialize_job_detail(detailed),
     )
 
 
@@ -268,11 +366,16 @@ def list_jobs(
     db: Session = Depends(get_db),
 ) -> list[VideoJobSummaryOut]:
     """List video jobs ordered by most recent first, including rendered clip summaries."""
-    stmt = select(VideoJob).options(selectinload(VideoJob.clips)).order_by(VideoJob.created_at.desc()).limit(limit)
+    stmt = (
+        select(VideoJob)
+        .options(selectinload(VideoJob.clips), selectinload(VideoJob.audit_logs))
+        .order_by(VideoJob.created_at.desc())
+        .limit(limit)
+    )
     if status_filter is not None:
         stmt = stmt.where(VideoJob.status == status_filter)
     jobs = db.execute(stmt).scalars().all()
-    return [VideoJobSummaryOut.model_validate(j) for j in jobs]
+    return [_serialize_job_summary(j) for j in jobs]
 
 
 @router.get("/api/jobs/{job_id}", response_model=VideoJobDetailOut, tags=["Jobs"])
@@ -281,7 +384,7 @@ def get_job(job_id: str, db: Session = Depends(get_db)) -> VideoJobDetailOut:
     job = _load_job_detail(db, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Job '{job_id}' not found.")
-    return VideoJobDetailOut.model_validate(job)
+    return _serialize_job_detail(job)
 
 
 @router.post(
@@ -299,7 +402,7 @@ def reprocess_job(job_id: str, db: Session = Depends(get_db)) -> VideoJobDetailO
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     detailed = _load_job_detail(db, job_id)
     assert detailed is not None
-    return VideoJobDetailOut.model_validate(detailed)
+    return _serialize_job_detail(detailed)
 
 
 def _get_clip_or_404(db: Session, clip_id: str) -> GeneratedClip:

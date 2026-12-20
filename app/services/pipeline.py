@@ -139,7 +139,7 @@ class VideoPipelineService:
                     return None
         return None
 
-    def ingest_and_process(
+    def register_job(
         self,
         db: Session,
         *,
@@ -160,10 +160,16 @@ class VideoPipelineService:
         simulate_transient_failures: int = 0,
         raw_payload: dict[str, Any] | None = None,
     ) -> tuple[VideoJob, bool, str | None]:
-        """Ingest a video job with 4-tier idempotency, execute pipeline, return (job, replay, dlq_id)."""
+        """Run 4-tier idempotency check, persist VideoJob(PENDING) + initial audit logs."""
         self.settings.ensure_directories()
 
-        fingerprint = media_fingerprint or f"{source_video_path.name}:{source_video_path.stat().st_size if source_video_path.exists() else 0}"
+        file_size_bytes = None
+        if isinstance(raw_payload, dict) and isinstance(raw_payload.get("file_size_bytes"), int):
+            file_size_bytes = raw_payload["file_size_bytes"]
+        elif source_video_path.exists():
+            file_size_bytes = source_video_path.stat().st_size
+
+        fingerprint = media_fingerprint or f"{source_video_path.name}:{file_size_bytes or 0}"
         content_hash = compute_content_hash(
             source=source,
             title=title,
@@ -212,12 +218,21 @@ class VideoPipelineService:
         db.commit()
         db.refresh(job)
 
+        size_label = f"{(file_size_bytes / 1_048_576):.1f} MB" if file_size_bytes else "unknown size"
         self._add_audit(
             db,
             job.id,
             step="INGEST_RECEIVED",
-            message=f"Received video job '{job.title}' from source '{job.source}'.",
-            metadata={"aspect_ratio": target_aspect_ratio, "max_clips": max_clips},
+            message=(
+                f"Uploaded '{job.original_filename}' ({size_label}) for job '{job.title}' "
+                f"from source '{job.source}'."
+            ),
+            metadata={
+                "aspect_ratio": target_aspect_ratio,
+                "max_clips": max_clips,
+                "original_filename": job.original_filename,
+                "file_size_bytes": file_size_bytes,
+            },
         )
         self._add_audit(
             db,
@@ -227,6 +242,76 @@ class VideoPipelineService:
             metadata={"idempotency_key": idem_key, "idempotency_tier": idem_tier},
         )
         db.commit()
+        return job, False, None
+
+    def process_registered_job(
+        self,
+        db: Session,
+        job_id: str,
+        *,
+        transcript_text: str | None = None,
+        transcript_segments: list[TranscriptSegment] | None = None,
+        simulate_failure: bool = False,
+        simulate_transient_failures: int = 0,
+    ) -> tuple[VideoJob, str | None]:
+        """Execute pipeline processing for a previously registered VideoJob."""
+        job = db.get(VideoJob, job_id)
+        if job is None:
+            raise LookupError(f"VideoJob '{job_id}' not found.")
+        dlq_id = self._run_processing(
+            db=db,
+            job=job,
+            transcript_text=transcript_text,
+            transcript_segments=transcript_segments,
+            simulate_failure=simulate_failure,
+            simulate_transient_failures=simulate_transient_failures,
+        )
+        db.refresh(job)
+        return job, dlq_id
+
+    def ingest_and_process(
+        self,
+        db: Session,
+        *,
+        source: str,
+        title: str,
+        source_video_path: Path,
+        original_filename: str | None = None,
+        external_id: str | None = None,
+        header_idempotency_key: str | None = None,
+        payload_idempotency_key: str | None = None,
+        media_fingerprint: str | None = None,
+        transcript_text: str | None = None,
+        transcript_segments: list[TranscriptSegment] | None = None,
+        target_aspect_ratio: str = "9:16",
+        max_clips: int = 3,
+        webhook_callback_url: str | None = None,
+        simulate_failure: bool = False,
+        simulate_transient_failures: int = 0,
+        raw_payload: dict[str, Any] | None = None,
+    ) -> tuple[VideoJob, bool, str | None]:
+        """Ingest a video job with 4-tier idempotency, execute pipeline synchronously."""
+        job, is_replay, existing_dlq_id = self.register_job(
+            db=db,
+            source=source,
+            title=title,
+            source_video_path=source_video_path,
+            original_filename=original_filename,
+            external_id=external_id,
+            header_idempotency_key=header_idempotency_key,
+            payload_idempotency_key=payload_idempotency_key,
+            media_fingerprint=media_fingerprint,
+            transcript_text=transcript_text,
+            transcript_segments=transcript_segments,
+            target_aspect_ratio=target_aspect_ratio,
+            max_clips=max_clips,
+            webhook_callback_url=webhook_callback_url,
+            simulate_failure=simulate_failure,
+            simulate_transient_failures=simulate_transient_failures,
+            raw_payload=raw_payload,
+        )
+        if is_replay:
+            return job, True, existing_dlq_id
 
         dlq_id = self._run_processing(
             db=db,
@@ -579,3 +664,27 @@ class VideoPipelineService:
         db.commit()
         db.refresh(item)
         return item, reprocessed_job
+
+
+def run_pipeline_background(
+    job_id: str,
+    transcript_text: str | None = None,
+    transcript_segments: list[TranscriptSegment] | None = None,
+    simulate_failure: bool = False,
+    simulate_transient_failures: int = 0,
+) -> None:
+    """BackgroundTask wrapper that opens a dedicated SQLAlchemy session and processes a job."""
+    from app import database
+
+    db = database.SessionLocal()
+    try:
+        VideoPipelineService(get_settings()).process_registered_job(
+            db=db,
+            job_id=job_id,
+            transcript_text=transcript_text,
+            transcript_segments=transcript_segments,
+            simulate_failure=simulate_failure,
+            simulate_transient_failures=simulate_transient_failures,
+        )
+    finally:
+        db.close()

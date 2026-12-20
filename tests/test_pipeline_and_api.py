@@ -236,3 +236,40 @@ def test_direct_job_reprocess_endpoint(client: TestClient) -> None:
     assert job["status"] == "SUCCESS"
     assert len(job["clips"]) == 1
     assert any(log["step"] == "MANUAL_REPROCESS" for log in job["audit_logs"])
+
+
+def test_multipart_async_processing_and_job_metadata(client: TestClient, sample_video_path: Path) -> None:
+    expected_size = sample_video_path.stat().st_size
+    with sample_video_path.open("rb") as fh:
+        res = client.post(
+            "/webhook/video-ingest",
+            files={"file": ("cp_foundation_demo.mp4", fh, "video/mp4")},
+            data={
+                "source": "dashboard_upload",
+                "title": "Async Large Upload Check",
+                "target_aspect_ratio": "9:16",
+                "max_clips": "2",
+                "async_processing": "true",
+            },
+        )
+    assert res.status_code == 200
+    body = res.json()
+    job_id = body["job"]["id"]
+    assert body["job"]["original_filename"] == "cp_foundation_demo.mp4"
+    assert body["job"]["source_file_size_bytes"] == expected_size
+
+    # TestClient executes FastAPI BackgroundTasks before returning, so job should be completed now
+    detail = client.get(f"/api/jobs/{job_id}")
+    assert detail.status_code == 200
+    jd = detail.json()
+    assert jd["status"] == "SUCCESS"
+    assert jd["source_file_size_bytes"] == expected_size
+    assert jd["latest_audit_step"] == "NOTIFICATION_SENT"
+    assert jd["latest_audit_message"]
+    assert len(jd["clips"]) == 2
+
+    jobs_list = client.get("/api/jobs").json()
+    matched = next(j for j in jobs_list if j["id"] == job_id)
+    assert matched["source_file_size_bytes"] == expected_size
+    assert matched["latest_audit_step"] == "NOTIFICATION_SENT"
+    assert matched["latest_audit_message"]

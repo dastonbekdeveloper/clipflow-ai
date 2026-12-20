@@ -173,6 +173,9 @@ class VideoJobSummaryOut(BaseModel):
     external_id: str | None = None
     title: str
     original_filename: str | None = None
+    source_file_size_bytes: int | None = None
+    latest_audit_step: str | None = None
+    latest_audit_message: str | None = None
     duration_sec: float | None = None
     source_width: int | None = None
     source_height: int | None = None

@@ -72,3 +72,23 @@ def test_auto_seeder_is_idempotent(db_session) -> None:
     second = seed_demo_data_if_empty(db_session, settings)
     assert second["seeded"] is False
     assert second["reason"] == "database_not_empty"
+
+
+def test_mock_ai_caps_clip_duration_for_long_videos() -> None:
+    engine = AIEngine(settings)
+    segments = [
+        TranscriptSegment(start_sec=0.0, end_sec=600.0, text="Opening keynote segment."),
+        TranscriptSegment(start_sec=600.0, end_sec=1200.0, text="Core automation architecture."),
+        TranscriptSegment(start_sec=1200.0, end_sec=1800.0, text="Closing ROI breakdown."),
+    ]
+    result, provider = engine.detect_highlights(segments, duration_sec=1800.0, max_clips=3, title="30 Min Keynote")
+    assert provider == "mock"
+    assert len(result.clips) == 3
+
+    prev_end = -1.0
+    for clip in result.clips:
+        clip_len = clip.end_sec - clip.start_sec
+        assert 0.0 <= clip.start_sec < clip.end_sec <= 1800.0
+        assert clip.start_sec >= prev_end
+        assert clip_len <= settings.MAX_CLIP_DURATION_SEC + 0.05
+        prev_end = clip.end_sec

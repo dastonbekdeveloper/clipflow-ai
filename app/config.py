@@ -50,6 +50,7 @@ class Settings(BaseSettings):
 
     CLIP_VIDEO_CRF: int = 26
     CLIP_PRESET: str = "veryfast"
+    MAX_CLIP_DURATION_SEC: float = 25.0
 
     PORT: int = 8000
     WEB_CONCURRENCY: int = 1

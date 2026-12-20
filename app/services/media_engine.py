@@ -211,6 +211,8 @@ def render_clip(
         vf,
         "-c:v",
         "libx264",
+        "-threads",
+        "2",
         "-preset",
         preset,
         "-crf",
@@ -226,7 +228,7 @@ def render_clip(
         cmd.append("-an")
     cmd.append(str(output_mp4))
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=180, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=300, check=False)
     if proc.returncode != 0 or not output_mp4.exists() or output_mp4.stat().st_size == 0:
         raise PermanentMediaError(f"FFmpeg clip rendering failed: {proc.stderr.strip()}")
 

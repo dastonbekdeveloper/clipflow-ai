@@ -114,6 +114,9 @@
       </div>
     </section>
 
+    <!-- Live Active Processing Banner -->
+    <section id="activeJobsBanner" class="hidden space-y-2"></section>
+
     <!-- Tabs -->
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
       <nav class="flex items-center gap-2" aria-label="Dashboard tabs">
@@ -265,8 +268,12 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block text-[11px] font-medium text-slate-400 mb-1">Video File (.mp4, .mov, .mkv, .webm)</label>
-              <input id="uploadFile" name="file" type="file" accept=".mp4,.mov,.mkv,.webm" required
+              <input id="uploadFile" name="file" type="file" accept=".mp4,.mov,.mkv,.webm" required onchange="onFileSelected(this)"
                      class="block w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-500/20 file:text-sky-300 hover:file:bg-sky-500/30 bg-slate-950 border border-slate-700 rounded-lg p-1" />
+              <div id="selectedFileMeta" class="hidden mt-1.5 text-[11px] text-slate-300"></div>
+              <div id="largeFileWarning" class="hidden mt-1.5 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-snug">
+                Large file detected (&gt;80 MB). Uses chunked streaming upload + background FFmpeg processing. Note: Render Free Tier proxy may reject or time out uploads over 100 MB — use the local server (<code>127.0.0.1:8000</code>) for fastest large-video rendering.
+              </div>
             </div>
             <div>
               <label class="block text-[11px] font-medium text-slate-400 mb-1">Title (optional)</label>
@@ -316,10 +323,31 @@
                       class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500"></textarea>
           </div>
 
+          <!-- Upload Progress Panel -->
+          <div id="uploadProgressPanel" class="hidden rounded-xl bg-slate-950 border border-sky-500/30 p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span id="uploadPhaseText" class="font-semibold text-sky-300">Preparing upload...</span>
+              <span id="uploadSpeedText" class="font-mono text-[11px] text-slate-400"></span>
+            </div>
+            <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+              <div id="uploadProgressBar" class="h-full bg-gradient-to-r from-sky-500 to-emerald-400 rounded-full transition-all duration-150" style="width: 0%"></div>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+              <span id="uploadBytesText">0 MB / 0 MB (0%)</span>
+              <button id="cancelUploadBtn" type="button" onclick="cancelActiveUpload()"
+                      class="hidden text-rose-300 hover:text-rose-200 font-sans font-semibold underline">
+                Cancel Upload
+              </button>
+            </div>
+          </div>
+
+          <!-- Upload Error Banner -->
+          <div id="uploadErrorBanner" class="hidden rounded-xl bg-rose-950/70 border border-rose-500/50 p-3 text-xs text-rose-200 leading-relaxed"></div>
+
           <div class="flex items-center justify-between pt-2">
             <span id="ingestStatus" class="text-xs text-slate-400"></span>
             <div class="flex items-center gap-2">
-              <button type="button" onclick="closeIngestModal()" class="px-3 py-2 rounded-lg text-xs text-slate-300 bg-slate-800 hover:bg-slate-700">Cancel</button>
+              <button type="button" onclick="closeIngestModal()" class="px-3 py-2 rounded-lg text-xs text-slate-300 bg-slate-800 hover:bg-slate-700">Close</button>
               <button id="uploadSubmitBtn" type="submit"
                       class="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">
                 Upload &amp; Process
@@ -361,7 +389,9 @@
       metrics: null,
       health: null,
       timer: null,
+      pollMs: 6000,
       busy: false,
+      activeXhr: null,
     };
 
     const STATUS_STYLES = {
@@ -470,11 +500,19 @@
 
         renderHealth();
         renderKpis();
+        renderActiveJobsBanner();
         renderGalleryAndJobs();
         renderDlq();
         renderNotifications();
 
-        document.getElementById('lastRefreshLabel').textContent = `Synced ${new Date().toLocaleTimeString()}`;
+        const hasActive = state.jobs.some((j) => ['PENDING', 'PROCESSING', 'RETRYING'].includes(j.status));
+        const desiredPoll = hasActive ? 2000 : 6000;
+        if (desiredPoll !== state.pollMs) {
+          state.pollMs = desiredPoll;
+          setupPolling();
+        }
+
+        document.getElementById('lastRefreshLabel').textContent = `Synced ${new Date().toLocaleTimeString()}${hasActive ? ' · live 2s' : ''}`;
       } catch (err) {
         if (manual) showToast(`Refresh failed: ${err.message}`, 'error');
       }
@@ -515,6 +553,41 @@
       const badge = document.getElementById('tabDlqBadge');
       badge.textContent = m.open_dlq_count;
       badge.classList.toggle('hidden', m.open_dlq_count === 0);
+    }
+
+    function renderActiveJobsBanner() {
+      const banner = document.getElementById('activeJobsBanner');
+      const active = state.jobs.filter((j) => ['PENDING', 'PROCESSING', 'RETRYING'].includes(j.status));
+      if (!active.length) {
+        banner.classList.add('hidden');
+        banner.innerHTML = '';
+        return;
+      }
+      banner.classList.remove('hidden');
+      banner.innerHTML = active.map((j) => {
+        const sizeLabel = j.source_file_size_bytes ? ` · ${fmtBytes(j.source_file_size_bytes)}` : '';
+        const stepLabel = j.latest_audit_step || 'QUEUED';
+        const msgLabel = j.latest_audit_message || 'Waiting for FFmpeg worker...';
+        return `
+          <div class="bg-sky-950/60 border border-sky-500/40 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                  <span class="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse"></span>${esc(j.status)}
+                </span>
+                <span class="text-xs font-semibold text-white truncate">${esc(j.title)}</span>
+                <span class="text-[11px] text-slate-400 font-mono">${esc(j.original_filename || '')}${esc(sizeLabel)}</span>
+              </div>
+              <div class="text-[11px] text-sky-200/90">
+                <span class="font-mono font-semibold text-sky-300">${esc(stepLabel)}:</span> ${esc(msgLabel)}
+              </div>
+            </div>
+            <button onclick="openInspector('${esc(j.id)}')" class="shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 transition">
+              Inspect Live Log
+            </button>
+          </div>
+        `;
+      }).join('');
     }
 
     function renderGalleryAndJobs() {
@@ -583,10 +656,13 @@
       }
       tbody.innerHTML = state.jobs.map((j) => {
         const badge = STATUS_STYLES[j.status] || STATUS_STYLES.PENDING;
+        const sizeLabel = j.source_file_size_bytes ? ` · ${fmtBytes(j.source_file_size_bytes)}` : '';
+        const fileLine = j.original_filename ? `${j.original_filename}${sizeLabel}` : '';
         return `
           <tr class="hover:bg-slate-800/40 transition">
             <td class="py-3 px-4">
               <div class="font-semibold text-white">${esc(j.title)}</div>
+              ${fileLine ? `<div class="text-[10px] text-sky-400/90 font-mono truncate max-w-[260px]">${esc(fileLine)}</div>` : ''}
               <div class="text-[10px] text-slate-500 font-mono">${esc(j.id.slice(0, 8))} · ${esc(fmtTime(j.created_at))}</div>
             </td>
             <td class="py-3 px-3">
@@ -595,6 +671,7 @@
             </td>
             <td class="py-3 px-3">
               <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badge}">${esc(j.status)}</span>
+              ${j.latest_audit_step ? `<div class="mt-1 text-[10px] text-slate-500 font-mono">${esc(j.latest_audit_step)}</div>` : ''}
             </td>
             <td class="py-3 px-3 text-slate-300">
               ${(j.clips || []).length} clips <span class="text-slate-500">(${esc(j.target_aspect_ratio)})</span>
@@ -689,17 +766,46 @@
       }
     }
 
+    function onFileSelected(input) {
+      const metaEl = document.getElementById('selectedFileMeta');
+      const warnEl = document.getElementById('largeFileWarning');
+      const errEl = document.getElementById('uploadErrorBanner');
+      errEl.classList.add('hidden');
+      if (!input.files || !input.files.length) {
+        metaEl.classList.add('hidden');
+        warnEl.classList.add('hidden');
+        return;
+      }
+      const file = input.files[0];
+      const sizeMb = file.size / 1048576;
+      metaEl.textContent = `Selected: ${file.name} (${sizeMb.toFixed(1)} MB)`;
+      metaEl.classList.remove('hidden');
+      warnEl.classList.toggle('hidden', sizeMb <= 80);
+    }
+
     function openIngestModal() {
       document.getElementById('ingestStatus').textContent = '';
+      document.getElementById('uploadErrorBanner').classList.add('hidden');
+      document.getElementById('uploadProgressPanel').classList.add('hidden');
       const m = document.getElementById('ingestModal');
       m.classList.remove('hidden');
       m.classList.add('flex');
     }
 
     function closeIngestModal() {
+      if (state.activeXhr) {
+        showToast('Upload is still running in the background of this modal. Click "Cancel Upload" to abort.', 'warning');
+        return;
+      }
       const m = document.getElementById('ingestModal');
       m.classList.add('hidden');
       m.classList.remove('flex');
+    }
+
+    function cancelActiveUpload() {
+      if (state.activeXhr) {
+        state.activeXhr.abort();
+      }
     }
 
     function setIngestBusy(busy, message = '') {
@@ -759,28 +865,130 @@
       }
     }
 
-    async function submitUpload(event) {
+    function submitUpload(event) {
       event.preventDefault();
       const form = event.target;
-      const fd = new FormData(form);
-      setIngestBusy(true, 'Uploading & rendering clips with FFmpeg...');
-      try {
-        const res = await fetchJson('/webhook/video-ingest', { method: 'POST', body: fd });
-        await refreshAll(true);
-        form.reset();
-        closeIngestModal();
-        showToast(
-          res.idempotent_replay
-            ? `Idempotent replay matched job ${res.job.id.slice(0, 8)}`
-            : `Processed '${res.job.title}' (${res.job.clips.length} clips)!`,
-          res.idempotent_replay ? 'info' : 'success'
-        );
-        switchTab('gallery');
-      } catch (err) {
-        showToast(`Upload failed: ${err.message}`, 'error');
-      } finally {
-        setIngestBusy(false, '');
+      const fileInput = document.getElementById('uploadFile');
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) {
+        showToast('Please select a video file first.', 'warning');
+        return;
       }
+
+      const fd = new FormData(form);
+      fd.set('async_processing', 'true');
+
+      const panel = document.getElementById('uploadProgressPanel');
+      const phaseEl = document.getElementById('uploadPhaseText');
+      const speedEl = document.getElementById('uploadSpeedText');
+      const barEl = document.getElementById('uploadProgressBar');
+      const bytesEl = document.getElementById('uploadBytesText');
+      const cancelBtn = document.getElementById('cancelUploadBtn');
+      const errBanner = document.getElementById('uploadErrorBanner');
+
+      errBanner.classList.add('hidden');
+      errBanner.textContent = '';
+      panel.classList.remove('hidden');
+      cancelBtn.classList.remove('hidden');
+      phaseEl.textContent = 'Uploading to server...';
+      speedEl.textContent = '';
+      barEl.style.width = '0%';
+      bytesEl.textContent = `0.0 MB / ${(file.size / 1048576).toFixed(1)} MB (0%)`;
+      setIngestBusy(true, 'Transferring video...');
+
+      const startTime = performance.now();
+      const xhr = new XMLHttpRequest();
+      state.activeXhr = xhr;
+      xhr.open('POST', '/webhook/video-ingest', true);
+      xhr.timeout = 10 * 60 * 1000;
+
+      xhr.upload.onprogress = (e) => {
+        if (!e.lengthComputable) return;
+        const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+        const loadedMb = e.loaded / 1048576;
+        const totalMb = e.total / 1048576;
+        const elapsedSec = Math.max(0.1, (performance.now() - startTime) / 1000);
+        const speedMbps = loadedMb / elapsedSec;
+        barEl.style.width = `${pct}%`;
+        bytesEl.textContent = `${loadedMb.toFixed(1)} MB / ${totalMb.toFixed(1)} MB (${pct}%)`;
+        speedEl.textContent = `${speedMbps.toFixed(1)} MB/s`;
+        if (pct >= 100) {
+          phaseEl.textContent = 'Upload 100% received! Starting background FFmpeg pipeline...';
+          cancelBtn.classList.add('hidden');
+        }
+      };
+
+      const finishReset = () => {
+        state.activeXhr = null;
+        cancelBtn.classList.add('hidden');
+        setIngestBusy(false, '');
+      };
+
+      const showErr = (msg) => {
+        errBanner.textContent = msg;
+        errBanner.classList.remove('hidden');
+        phaseEl.textContent = 'Upload did not complete';
+        showToast(msg, 'error');
+      };
+
+      xhr.onload = async () => {
+        finishReset();
+        if (xhr.status >= 200 && xhr.status < 300) {
+          let res;
+          try {
+            res = JSON.parse(xhr.responseText);
+          } catch {
+            showErr('Server returned an unexpected response while saving the video.');
+            return;
+          }
+          form.reset();
+          document.getElementById('selectedFileMeta').classList.add('hidden');
+          document.getElementById('largeFileWarning').classList.add('hidden');
+          panel.classList.add('hidden');
+          await refreshAll(true);
+          closeIngestModal();
+          const sizeMb = (file.size / 1048576).toFixed(1);
+          const shortId = (res.job?.id || '').slice(0, 8);
+          showToast(
+            res.idempotent_replay
+              ? `Idempotent replay matched job #${shortId} (${res.job?.status}).`
+              : `Uploaded ${file.name} (${sizeMb} MB) — Job #${shortId} queued!`,
+            res.idempotent_replay ? 'info' : 'success'
+          );
+          switchTab('gallery');
+          state.pollMs = 2000;
+          setupPolling();
+        } else {
+          let detail = `HTTP ${xhr.status}`;
+          try {
+            const errJson = JSON.parse(xhr.responseText);
+            detail = errJson.detail || detail;
+          } catch {
+            if (xhr.status === 413) detail = 'HTTP 413: File is too large for the hosting proxy limit.';
+            else if (xhr.status === 502 || xhr.status === 504) detail = `HTTP ${xhr.status}: Hosting proxy timed out or ran out of memory during upload.`;
+          }
+          showErr(`Upload failed (${detail}).`);
+        }
+      };
+
+      xhr.onerror = () => {
+        finishReset();
+        showErr('Network/proxy connection dropped during upload. For files >100 MB, try the local server (http://127.0.0.1:8000/dashboard).');
+      };
+
+      xhr.ontimeout = () => {
+        finishReset();
+        showErr('Upload timed out after 10 minutes. Check your connection or try a smaller clip.');
+      };
+
+      xhr.onabort = () => {
+        finishReset();
+        phaseEl.textContent = 'Upload canceled';
+        barEl.style.width = '0%';
+        showToast('Upload canceled.', 'warning');
+      };
+
+      xhr.send(fd);
     }
 
     async function reprocessJob(jobId) {
@@ -884,7 +1092,7 @@
         if (document.getElementById('autoRefreshToggle').checked && !state.busy) {
           refreshAll(false);
         }
-      }, 6000);
+      }, state.pollMs);
     }
 
     refreshAll(true);
